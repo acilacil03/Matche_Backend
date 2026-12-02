@@ -29,7 +29,7 @@ const PORT = process.env.PORT || 3000;
 app.use(
   cors({
     origin: '*',
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
   })
 );
@@ -71,12 +71,14 @@ app.use(notFoundHandler);
 // Centralized Error Handler
 app.use(errorHandler);
 
-// Start Server & Test DB Connection
-app.listen(PORT, '0.0.0.0', async () => {
-  console.log(`MATCHÉ Backend REST API is running on port ${PORT}`);
-  console.log(`Local URL  : http://localhost:${PORT}`);
-  console.log(`Network URL: http://0.0.0.0:${PORT} (Akses via Flutter/LAN)`);
-  await testDbConnection();
-});
+// Start local HTTP server only when not running on Vercel serverless
+if (!process.env.VERCEL) {
+  app.listen(PORT, '0.0.0.0', async () => {
+    console.log(`MATCHÉ Backend REST API is running on port ${PORT}`);
+    console.log(`Local URL  : http://localhost:${PORT}`);
+    console.log(`Network URL: http://0.0.0.0:${PORT} (Akses via Flutter/LAN)`);
+    await testDbConnection();
+  });
+}
 
 export default app;
