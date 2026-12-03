@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 dotenv.config({ path: path.resolve(__dirname, '.env') });
-import { testDbConnection } from './config/db.js';
+import { testDbConnection, getDbHealthStatus } from './config/db.js';
 
 // Import Routes (ES Modules)
 import authRoutes from './routes/auth.routes.js';
@@ -57,13 +57,12 @@ app.get('/', (req, res) => {
 
 // Healthcheck Database Endpoint (for Vercel & Postman diagnostics)
 app.get('/api/health', async (req, res) => {
-  const dbConnected = await testDbConnection();
-  return res.status(dbConnected ? 200 : 503).json({
-    success: dbConnected,
-    message: dbConnected
-      ? 'Server dan database MySQL terhubung dengan baik.'
-      : 'Server berjalan, tetapi koneksi ke database MySQL gagal.',
-    database: dbConnected ? 'connected' : 'disconnected',
+  const health = await getDbHealthStatus();
+  return res.status(health.status).json({
+    success: health.connected,
+    message: health.message,
+    database: health.connected ? 'connected' : 'disconnected',
+    code: health.code,
   });
 });
 

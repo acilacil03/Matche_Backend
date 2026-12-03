@@ -1,4 +1,5 @@
 import multer from 'multer';
+import { classifyDbError, logDbError } from '../config/db.js';
 import { sendError } from '../utils/response.js';
 
 /**
@@ -30,29 +31,10 @@ export const errorHandler = (err, req, res, next) => {
   }
 
   // Tangani error koneksi / skema database MySQL tanpa membocorkan kredensial
-  const dbConnectionErrors = [
-    'ECONNREFUSED',
-    'ETIMEDOUT',
-    'ENOTFOUND',
-    'EHOSTUNREACH',
-    'PROTOCOL_CONNECTION_LOST',
-    'ER_ACCESS_DENIED_ERROR',
-    'HANDSHAKE_NO_SSL_SUPPORT',
-  ];
-  if (dbConnectionErrors.includes(err.code)) {
-    return sendError(
-      res,
-      503,
-      'Koneksi ke database MySQL gagal. Periksa konfigurasi DATABASE_URL / DB_HOST / DB_SSL pada environment server.'
-    );
-  }
-
-  if (err.code === 'ER_BAD_DB_ERROR') {
-    return sendError(res, 500, 'Database MySQL yang dikonfigurasi tidak ditemukan.');
-  }
-
-  if (err.code === 'ER_NO_SUCH_TABLE') {
-    return sendError(res, 500, 'Tabel database belum tersedia. Silakan jalankan import/seed database/db_matche.sql terlebih dahulu.');
+  const classifiedDb = classifyDbError(err);
+  if (classifiedDb) {
+    logDbError(err, `${req.method} ${req.originalUrl}`);
+    return sendError(res, classifiedDb.status, classifiedDb.message);
   }
 
   // Tangani error duplikasi database MySQL
