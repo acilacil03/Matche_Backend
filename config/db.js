@@ -39,6 +39,7 @@ const CLOUD_SSL_HOST_PATTERNS = [
   'ondigitalocean.com',
   'rds.amazonaws.com',
   'cloudsql',
+  'skysql.com',
 ];
 
 const shouldAutoEnableSsl = (host = '') => {
@@ -46,20 +47,50 @@ const shouldAutoEnableSsl = (host = '') => {
   return CLOUD_SSL_HOST_PATTERNS.some((pattern) => lowerHost.includes(pattern));
 };
 
-const buildSslOptions = () => {
-  const rejectUnauthorized = parseBooleanEnv(process.env.DB_SSL_REJECT_UNAUTHORIZED);
+const parseUrlSslParam = (rawParam = '') => {
+  const trimmed = cleanEnv(rawParam) || '';
+  if (!trimmed) return { mode: null, options: {} };
+
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object') {
+        return { mode: 'required', options: parsed };
+      }
+    } catch {
+      // Abaikan jika bukan JSON valid
+    }
+  }
+
+  return { mode: trimmed.toLowerCase(), options: {} };
+};
+
+const buildSslOptions = (urlSslOptions = {}) => {
   const caCert = cleanEnv(process.env.DB_SSL_CA);
+  const rawReject = cleanEnv(process.env.DB_SSL_REJECT_UNAUTHORIZED);
+  let rejectUnauthorized = false;
+
+  if (rawReject !== undefined && rawReject !== '') {
+    rejectUnauthorized = parseBooleanEnv(rawReject);
+  } else if (typeof urlSslOptions.rejectUnauthorized === 'boolean') {
+    rejectUnauthorized = urlSslOptions.rejectUnauthorized;
+  } else if (caCert) {
+    rejectUnauthorized = true;
+  }
+
   return {
-    minVersion: 'TLSv1.2',
+    minVersion: urlSslOptions.minVersion || 'TLSv1.2',
     rejectUnauthorized,
     ...(caCert ? { ca: caCert.replace(/\\n/g, '\n') } : {}),
   };
 };
 
-const buildDbConfig = () => {
+export const buildDbConfig = () => {
   const databaseUrl = cleanEnv(process.env.DATABASE_URL);
   const mysqlUrl = cleanEnv(process.env.MYSQL_URL);
-  const connectionUrl = databaseUrl || mysqlUrl;
+  const mysqlPublicUrl = cleanEnv(process.env.MYSQL_PUBLIC_URL);
+  const connectionUrl = databaseUrl || mysqlUrl || mysqlPublicUrl;
+  const urlSource = databaseUrl ? 'DATABASE_URL' : mysqlUrl ? 'MYSQL_URL' : 'MYSQL_PUBLIC_URL';
   const isVercel = Boolean(process.env.VERCEL);
 
   const baseOptions = {
@@ -88,7 +119,7 @@ const buildDbConfig = () => {
           database: '',
         },
         meta: {
-          source: databaseUrl ? 'DATABASE_URL' : 'MYSQL_URL',
+          source: urlSource,
           host: 'invalid-url',
           port: 3306,
           database: '',
@@ -101,21 +132,33 @@ const buildDbConfig = () => {
 
     const host = parsed.hostname;
     const port = Number(parsed.port) || 3306;
-    const database = parsed.pathname.replace(/^\//, '');
-    const sslParam = (
+    const database =
+      parsed.pathname.replace(/^\//, '') ||
+      cleanEnv(process.env.DB_NAME) ||
+      cleanEnv(process.env.MYSQLDATABASE) ||
+      'db_matche';
+
+    const rawSslParam =
       parsed.searchParams.get('ssl') ||
       parsed.searchParams.get('ssl-mode') ||
       parsed.searchParams.get('sslmode') ||
       parsed.searchParams.get('sslaccept') ||
-      ''
-    ).toLowerCase();
+      '';
+    const { mode: sslMode, options: urlSslOptions } = parseUrlSslParam(rawSslParam);
+
+    const sslEnableModes = ['true', '1', 'required', 'require', 'strict', 'verify_ca', 'verify_identity', 'verify-ca', 'verify-full', 'preferred'];
+    const sslDisableModes = ['false', '0', 'no', 'disabled', 'disable'];
 
     let sslEnabled = parseBooleanEnv(process.env.DB_SSL);
-    if (!sslEnabled && ['true', '1', 'required', 'require', 'strict'].includes(sslParam)) {
-      sslEnabled = true;
-    } else if (!sslEnabled && !isExplicitFalseEnv(process.env.DB_SSL) && shouldAutoEnableSsl(host)) {
-      sslEnabled = true;
+    if (!sslEnabled && !isExplicitFalseEnv(process.env.DB_SSL)) {
+      if (sslMode && sslEnableModes.includes(sslMode)) {
+        sslEnabled = true;
+      } else if ((!sslMode || !sslDisableModes.includes(sslMode)) && shouldAutoEnableSsl(host)) {
+        sslEnabled = true;
+      }
     }
+
+    const missingVercelConfig = isVercel && (!host || host === 'localhost' || host === '127.0.0.1');
 
     return {
       config: {
@@ -125,16 +168,16 @@ const buildDbConfig = () => {
         user: decodeURIComponent(parsed.username),
         password: decodeURIComponent(parsed.password),
         database,
-        ...(sslEnabled ? { ssl: buildSslOptions() } : {}),
+        ...(sslEnabled ? { ssl: buildSslOptions(urlSslOptions) } : {}),
       },
       meta: {
-        source: databaseUrl ? 'DATABASE_URL' : 'MYSQL_URL',
+        source: urlSource,
         host,
         port,
         database,
         sslEnabled,
         isVercel,
-        configErrorCode: null,
+        configErrorCode: missingVercelConfig ? 'MISSING_VERCEL_DB_ENV' : null,
       },
     };
   }
@@ -219,6 +262,21 @@ export const classifyDbError = (error) => {
     };
   }
 
+  if ([
+    'DEPTH_ZERO_SELF_SIGNED_CERT',
+    'SELF_SIGNED_CERT_IN_CHAIN',
+    'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+    'CERT_HAS_EXPIRED',
+    'ERR_TLS_CERT_ALTNAME_INVALID',
+  ].includes(errCode)) {
+    return {
+      code: errCode,
+      status: 503,
+      message:
+        'Verifikasi sertifikat SSL/TLS database gagal. Pastikan DB_SSL_CA sudah sesuai atau set DB_SSL_REJECT_UNAUTHORIZED=false jika menggunakan self-signed certificate.',
+    };
+  }
+
   if (errCode === 'ER_ACCESS_DENIED_ERROR') {
     return {
       code: errCode,
@@ -243,7 +301,16 @@ export const classifyDbError = (error) => {
     };
   }
 
-  if (['ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'EHOSTUNREACH', 'PROTOCOL_CONNECTION_LOST'].includes(errCode)) {
+  if ([
+    'ECONNREFUSED',
+    'ECONNRESET',
+    'EPIPE',
+    'ETIMEDOUT',
+    'ENOTFOUND',
+    'EHOSTUNREACH',
+    'PROTOCOL_CONNECTION_LOST',
+    'PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR',
+  ].includes(errCode)) {
     return {
       code: errCode,
       status: 503,

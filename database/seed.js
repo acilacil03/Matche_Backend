@@ -3,6 +3,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import mysql from 'mysql2/promise';
 import dotenv from 'dotenv';
+import { buildDbConfig } from '../config/db.js';
 
 dotenv.config();
 
@@ -10,48 +11,24 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function runSeed() {
-  const connectionUrl = process.env.DATABASE_URL || process.env.MYSQL_URL;
-  const sslEnabled = String(process.env.DB_SSL || '').toLowerCase() === 'true';
-  let connectionConfig;
-  let targetDatabase = process.env.DB_NAME || 'db_matche';
+  const { config: poolConfig, meta } = buildDbConfig();
+  const targetDatabase = poolConfig.database || 'db_matche';
+  const usesUrl = ['DATABASE_URL', 'MYSQL_URL', 'MYSQL_PUBLIC_URL'].includes(meta.source);
+  const stripDatabaseStatement = usesUrl || targetDatabase !== 'db_matche';
 
-  if (connectionUrl) {
-    const parsed = new URL(connectionUrl);
-    targetDatabase = parsed.pathname.replace(/^\//, '') || targetDatabase;
-    const sslParam = (
-      parsed.searchParams.get('ssl') ||
-      parsed.searchParams.get('ssl-mode') ||
-      parsed.searchParams.get('sslmode') ||
-      ''
-    ).toLowerCase();
-    const useSsl = sslEnabled || ['true', '1', 'required', 'require', 'strict'].includes(sslParam);
+  const connectionConfig = {
+    host: poolConfig.host,
+    port: poolConfig.port,
+    user: poolConfig.user,
+    password: poolConfig.password,
+    multipleStatements: true,
+    ...(stripDatabaseStatement ? { database: targetDatabase } : {}),
+    ...(poolConfig.ssl ? { ssl: poolConfig.ssl } : {}),
+  };
 
-    connectionConfig = {
-      host: parsed.hostname,
-      port: Number(parsed.port) || 3306,
-      user: decodeURIComponent(parsed.username),
-      password: decodeURIComponent(parsed.password),
-      database: targetDatabase,
-      multipleStatements: true,
-      ...(useSsl ? { ssl: { rejectUnauthorized: String(process.env.DB_SSL_REJECT_UNAUTHORIZED || '').toLowerCase() === 'true' } } : {}),
-    };
-  } else {
-    const host = process.env.DB_HOST || 'localhost';
-    const user = process.env.DB_USER || 'root';
-    const password = process.env.DB_PASSWORD ?? '';
-    const port = Number(process.env.DB_PORT) || 3306;
-
-    connectionConfig = {
-      host,
-      port,
-      user,
-      password,
-      multipleStatements: true,
-      ...(sslEnabled ? { ssl: { rejectUnauthorized: String(process.env.DB_SSL_REJECT_UNAUTHORIZED || '').toLowerCase() === 'true' } } : {}),
-    };
-  }
-
-  console.log(`[SEED] Connecting to MySQL on ${connectionConfig.host}:${connectionConfig.port} (db: ${targetDatabase})...`);
+  console.log(
+    `[SEED] Connecting to MySQL on ${connectionConfig.host}:${connectionConfig.port} (db: ${targetDatabase}, source: ${meta.source}, ssl: ${meta.sslEnabled})...`
+  );
 
   const connection = await mysql.createConnection(connectionConfig);
 
@@ -60,7 +37,7 @@ async function runSeed() {
     let seedSql = fs.readFileSync(path.join(__dirname, 'seed.sql'), 'utf-8');
 
     // Managed cloud MySQL often forbids CREATE DATABASE / hardcodes a single DB name
-    if (connectionUrl || targetDatabase !== 'db_matche') {
+    if (stripDatabaseStatement) {
       schemaSql = schemaSql
         .replace(/CREATE DATABASE IF NOT EXISTS[\s\S]*?;/i, '')
         .replace(/USE\s+`?db_matche`?\s*;/gi, '');
