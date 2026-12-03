@@ -37,7 +37,7 @@ export const authenticate = async (req, res, next) => {
     req.user = user;
     next();
   } catch (error) {
-    return sendError(res, 500, 'Terjadi kesalahan pada proses autentikasi.', error.message);
+    next(error);
   }
 };
 

@@ -110,14 +110,14 @@ export const updateProduct = async (req, res, next) => {
       category_id: category_id ? Number(category_id) : existing.category_id,
       name: name || existing.name,
       description: description !== undefined ? description : existing.description,
-      price: price ? parseFloat(price) : existing.price,
+      price: price !== undefined && price !== '' ? parseFloat(price) : existing.price,
       image_url: newImageUrl,
       image_public_id: newImagePublicId,
     });
 
     // Jika pergantian gambar berhasil di database, hapus gambar lama di Cloudinary
     if (shouldDeleteOldImage && existing.image_public_id) {
-      deleteFromCloudinary(existing.image_public_id);
+      await deleteFromCloudinary(existing.image_public_id);
     }
 
     return sendSuccess(res, 200, 'Produk berhasil diperbarui.', updated);
@@ -138,7 +138,7 @@ export const deleteProduct = async (req, res, next) => {
 
     // Hapus file gambar dari Cloudinary jika ada
     if (existing.image_public_id) {
-      deleteFromCloudinary(existing.image_public_id);
+      await deleteFromCloudinary(existing.image_public_id);
     }
 
     return sendSuccess(res, 200, 'Produk berhasil dihapus.', { id: Number(id) });

@@ -44,7 +44,8 @@ export const getOrdersByUserId = async (userId) => {
     FROM orders o
     LEFT JOIN order_details od ON o.id = od.order_id
     WHERE o.user_id = ?
-    GROUP BY o.id
+    GROUP BY o.id, o.user_id, o.order_number, o.total_price, o.payment_method,
+             o.payment_status, o.order_status, o.shipping_address, o.created_at, o.updated_at
     ORDER BY o.created_at DESC
   `;
   const [rows] = await pool.query(query, [userId]);
@@ -60,7 +61,9 @@ export const getAllOrders = async () => {
     FROM orders o
     JOIN users u ON o.user_id = u.id
     LEFT JOIN order_details od ON o.id = od.order_id
-    GROUP BY o.id
+    GROUP BY o.id, o.user_id, u.name, u.email, o.order_number, o.total_price,
+             o.payment_method, o.payment_status, o.order_status, o.shipping_address,
+             o.created_at, o.updated_at
     ORDER BY o.created_at DESC
   `;
   const [rows] = await pool.query(query);

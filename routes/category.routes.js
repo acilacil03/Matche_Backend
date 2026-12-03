@@ -19,7 +19,7 @@ router.get('/', getCategories);
 // GET /api/categories/:id
 router.get(
   '/:id',
-  [param('id').isInt().withMessage('ID kategori harus berupa angka bulat.'), validate],
+  [param('id').isInt({ min: 1 }).withMessage('ID kategori harus berupa angka bulat positif.'), validate],
   getCategoryDetail
 );
 
@@ -46,7 +46,7 @@ router.put(
   authenticate,
   authorizeRole('admin'),
   [
-    param('id').isInt().withMessage('ID kategori harus berupa angka bulat.'),
+    param('id').isInt({ min: 1 }).withMessage('ID kategori harus berupa angka bulat positif.'),
     body('name')
       .optional()
       .trim()
@@ -64,7 +64,7 @@ router.delete(
   '/:id',
   authenticate,
   authorizeRole('admin'),
-  [param('id').isInt().withMessage('ID kategori harus berupa angka bulat.'), validate],
+  [param('id').isInt({ min: 1 }).withMessage('ID kategori harus berupa angka bulat positif.'), validate],
   deleteCategory
 );
 

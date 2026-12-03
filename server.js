@@ -20,8 +20,6 @@ import profileRoutes from './routes/profile.routes.js';
 // Import Middlewares
 import { notFoundHandler, errorHandler } from './middleware/error.middleware.js';
 
-dotenv.config();
-
 const app = express();
 const PORT = process.env.PORT || 3000;
 
@@ -54,6 +52,18 @@ app.get('/', (req, res) => {
       profile: ['GET /api/profile', 'PUT /api/profile', 'PUT /api/profile/photo'],
       users: ['GET /api/users'],
     },
+  });
+});
+
+// Healthcheck Database Endpoint (for Vercel & Postman diagnostics)
+app.get('/api/health', async (req, res) => {
+  const dbConnected = await testDbConnection();
+  return res.status(dbConnected ? 200 : 503).json({
+    success: dbConnected,
+    message: dbConnected
+      ? 'Server dan database MySQL terhubung dengan baik.'
+      : 'Server berjalan, tetapi koneksi ke database MySQL gagal.',
+    database: dbConnected ? 'connected' : 'disconnected',
   });
 });
 

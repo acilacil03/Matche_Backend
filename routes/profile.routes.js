@@ -33,7 +33,7 @@ router.put(
       .trim()
       .isEmail()
       .withMessage('Format email tidak valid.')
-      .normalizeEmail(),
+      .normalizeEmail({ gmail_remove_dots: false, gmail_remove_subaddress: false }),
     validate,
   ],
   updateProfile

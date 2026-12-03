@@ -27,8 +27,8 @@ router.post(
     body('items.*.product_id')
       .notEmpty()
       .withMessage('product_id wajib disertakan.')
-      .isInt()
-      .withMessage('product_id harus berupa angka bulat.'),
+      .isInt({ min: 1 })
+      .withMessage('product_id harus berupa angka bulat positif.'),
     body('items.*.quantity')
       .notEmpty()
       .withMessage('quantity wajib disertakan.')
@@ -57,7 +57,7 @@ router.get('/', authorizeRole('admin'), getAllOrders);
 // GET /api/orders/:id - Detail pesanan (Customer hanya miliknya, Admin semua)
 router.get(
   '/:id',
-  [param('id').isInt().withMessage('ID pesanan harus berupa angka bulat.'), validate],
+  [param('id').isInt({ min: 1 }).withMessage('ID pesanan harus berupa angka bulat positif.'), validate],
   getOrderDetail
 );
 
@@ -66,7 +66,7 @@ router.patch(
   '/:id/status',
   authorizeRole('admin'),
   [
-    param('id').isInt().withMessage('ID pesanan harus berupa angka bulat.'),
+    param('id').isInt({ min: 1 }).withMessage('ID pesanan harus berupa angka bulat positif.'),
     body('order_status')
       .optional()
       .isIn(['pending', 'processing', 'ready', 'completed', 'cancelled'])

@@ -18,7 +18,7 @@ const router = Router();
 router.get(
   '/',
   [
-    query('category_id').optional().isInt().withMessage('Category ID harus berupa angka bulat.'),
+    query('category_id').optional().isInt({ min: 1 }).withMessage('Category ID harus berupa angka bulat positif.'),
     validate,
   ],
   getProducts
@@ -27,7 +27,7 @@ router.get(
 // GET /api/products/:id - Detail Produk
 router.get(
   '/:id',
-  [param('id').isInt().withMessage('ID produk harus berupa angka bulat.'), validate],
+  [param('id').isInt({ min: 1 }).withMessage('ID produk harus berupa angka bulat positif.'), validate],
   getProductDetail
 );
 
@@ -41,8 +41,8 @@ router.post(
     body('category_id')
       .notEmpty()
       .withMessage('Kategori produk (category_id) wajib dipilih.')
-      .isInt()
-      .withMessage('category_id harus berupa angka bulat.'),
+      .isInt({ min: 1 })
+      .withMessage('category_id harus berupa angka bulat positif.'),
     body('name')
       .trim()
       .notEmpty()
@@ -66,11 +66,11 @@ router.put(
   authorizeRole('admin'),
   upload.single('image'),
   [
-    param('id').isInt().withMessage('ID produk harus berupa angka bulat.'),
+    param('id').isInt({ min: 1 }).withMessage('ID produk harus berupa angka bulat positif.'),
     body('category_id')
       .optional()
-      .isInt()
-      .withMessage('category_id harus berupa angka bulat.'),
+      .isInt({ min: 1 })
+      .withMessage('category_id harus berupa angka bulat positif.'),
     body('name')
       .optional()
       .trim()
@@ -92,7 +92,7 @@ router.delete(
   '/:id',
   authenticate,
   authorizeRole('admin'),
-  [param('id').isInt().withMessage('ID produk harus berupa angka bulat.'), validate],
+  [param('id').isInt({ min: 1 }).withMessage('ID produk harus berupa angka bulat positif.'), validate],
   deleteProduct
 );
 

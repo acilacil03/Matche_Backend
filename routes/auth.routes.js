@@ -22,7 +22,7 @@ router.post(
       .trim()
       .isEmail()
       .withMessage('Format email tidak valid.')
-      .normalizeEmail(),
+      .normalizeEmail({ gmail_remove_dots: false, gmail_remove_subaddress: false }),
     body('password')
       .isLength({ min: 6 })
       .withMessage('Password minimal terdiri dari 6 karakter.'),
@@ -47,7 +47,7 @@ router.post(
       .trim()
       .isEmail()
       .withMessage('Format email tidak valid.')
-      .normalizeEmail(),
+      .normalizeEmail({ gmail_remove_dots: false, gmail_remove_subaddress: false }),
     body('password')
       .notEmpty()
       .withMessage('Password wajib diisi.'),

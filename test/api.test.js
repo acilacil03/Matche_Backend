@@ -1,5 +1,5 @@
 // Automated API Integration Test Suite for MATCHÉ Backend
-const BASE_URL = 'http://localhost:3000';
+const BASE_URL = process.env.TEST_BASE_URL || 'http://localhost:3000';
 
 async function runTests() {
   console.log('🧪 Starting Automated API Tests for MATCHÉ Backend...\n');
@@ -17,12 +17,17 @@ async function runTests() {
   };
 
   try {
-    // 1. Test Root
-    console.log('1. Testing Root Healthcheck Endpoint...');
+    // 1. Test Root & Healthcheck
+    console.log('1. Testing Root & Healthcheck Endpoints...');
     const rootRes = await fetch(`${BASE_URL}/`);
     const rootJson = await rootRes.json();
     assert(rootRes.status === 200, 'Root status is 200');
     assert(rootJson.success === true, 'Root success is true');
+
+    const healthRes = await fetch(`${BASE_URL}/api/health`);
+    const healthJson = await healthRes.json();
+    assert(healthRes.status === 200, 'Healthcheck status is 200');
+    assert(healthJson.database === 'connected', 'Database reports connected');
 
     // 2. Test Admin Login (supports both @gmail.com and @matche.com)
     console.log('\n2. Testing Admin Login...');
@@ -77,8 +82,8 @@ async function runTests() {
     });
     assert(customerAliasRes.status === 200, 'Customer alias login (customer@matche.com) status is 200');
 
-    // 4. Test Customer Registration
-    console.log('\n4. Testing New Customer Registration...');
+    // 4. Test Customer Registration, Duplicate Check, & Bcrypt Login
+    console.log('\n4. Testing New Customer Registration & Security...');
     const testEmail = `newuser_${Date.now()}@example.com`;
     const regRes = await fetch(`${BASE_URL}/api/auth/register`, {
       method: 'POST',
@@ -88,11 +93,44 @@ async function runTests() {
         email: testEmail,
         password: 'password123',
         confirmPassword: 'password123',
+        role: 'admin',
       }),
     });
     const regJson = await regRes.json();
     assert(regRes.status === 201, 'Registration status is 201 Created');
-    assert(regJson.data?.user?.role === 'customer', 'Registered user default role is customer');
+    assert(regJson.data?.user?.role === 'customer', 'Registered user default role is forced to customer');
+    assert(!regJson.data?.user?.password, 'Registration response never exposes password');
+
+    const dupRegRes = await fetch(`${BASE_URL}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Duplicate Tester',
+        email: testEmail,
+        password: 'password123',
+      }),
+    });
+    assert(dupRegRes.status === 409, 'Duplicate email registration returns 409 Conflict');
+
+    const wrongPassRes = await fetch(`${BASE_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: testEmail,
+        password: 'customer123',
+      }),
+    });
+    assert(wrongPassRes.status === 401, 'Registered user cannot log in with default demo password (401)');
+
+    const rightPassRes = await fetch(`${BASE_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: testEmail,
+        password: 'password123',
+      }),
+    });
+    assert(rightPassRes.status === 200, 'Registered user logs in successfully with real password (200)');
 
     // 5. Test Auth /me with Token
     console.log('\n5. Testing GET /api/auth/me...');
@@ -143,6 +181,25 @@ async function runTests() {
     assert(createCatRes.status === 201, 'Admin can create category (201)');
     const createdCatId = createCatJson.data?.id;
 
+    // Admin updates category & gets detail
+    const getCatDetailRes = await fetch(`${BASE_URL}/api/categories/${createdCatId}`);
+    assert(getCatDetailRes.status === 200, 'GET /api/categories/:id returns 200');
+
+    const updateCatRes = await fetch(`${BASE_URL}/api/categories/${createdCatId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        name: 'Seasonal Matcha Updated',
+        description: 'Menu terbatas musim gugur terupdate',
+      }),
+    });
+    const updateCatJson = await updateCatRes.json();
+    assert(updateCatRes.status === 200, 'Admin can update category (200)');
+    assert(updateCatJson.data?.name === 'Seasonal Matcha Updated', 'Category name updated in DB');
+
     // Customer trying to create category (Forbidden)
     const custCreateCat = await fetch(`${BASE_URL}/api/categories`, {
       method: 'POST',
@@ -178,6 +235,40 @@ async function runTests() {
     const createProdJson = await createProdRes.json();
     assert(createProdRes.status === 201, 'Admin can create product (201)');
     const createdProdId = createProdJson.data?.id;
+
+    // Admin updates product & gets detail
+    const getProdDetailRes = await fetch(`${BASE_URL}/api/products/${createdProdId}`);
+    assert(getProdDetailRes.status === 200, 'GET /api/products/:id returns 200');
+
+    const updateProdRes = await fetch(`${BASE_URL}/api/products/${createdProdId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        name: 'Sakura Matcha Latte Updated',
+        price: 36000,
+      }),
+    });
+    const updateProdJson = await updateProdRes.json();
+    assert(updateProdRes.status === 200, 'Admin can update product (200)');
+    assert(updateProdJson.data?.name === 'Sakura Matcha Latte Updated', 'Product name updated in DB');
+
+    // Invalid product price validation (422)
+    const invalidProdRes = await fetch(`${BASE_URL}/api/products`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        category_id: createdCatId,
+        name: 'Invalid Price Item',
+        price: -5000,
+      }),
+    });
+    assert(invalidProdRes.status === 422, 'Negative product price returns 422');
 
     // Customer creates product (Forbidden)
     const custCreateProd = await fetch(`${BASE_URL}/api/products`, {
@@ -238,8 +329,18 @@ async function runTests() {
     });
     assert(custUpdateStatus.status === 403, 'Customer cannot change order status (403)');
 
-    // Admin changes status
-    console.log('\n12. Testing Admin Update Order Status...');
+    // Admin changes status & views order detail / all orders
+    console.log('\n12. Testing Admin Orders & Update Status...');
+    const allOrdersRes = await fetch(`${BASE_URL}/api/orders`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert(allOrdersRes.status === 200, 'Admin GET /api/orders returns 200');
+
+    const orderDetailRes = await fetch(`${BASE_URL}/api/orders/${createdOrderId}`, {
+      headers: { Authorization: `Bearer ${customerToken}` },
+    });
+    assert(orderDetailRes.status === 200, 'Customer GET /api/orders/:id returns 200 for own order');
+
     const adminUpdateStatus = await fetch(`${BASE_URL}/api/orders/${createdOrderId}/status`, {
       method: 'PATCH',
       headers: {
@@ -286,6 +387,16 @@ async function runTests() {
     const getProfJson = await getProf.json();
     assert(getProf.status === 200, 'GET /api/profile returns 200');
     assert(getProfJson.data?.email === 'customer@gmail.com' || getProfJson.data?.email === 'customer@matche.com', 'Profile data is correct');
+
+    const updateProfRes = await fetch(`${BASE_URL}/api/profile`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${customerToken}`,
+      },
+      body: JSON.stringify({ name: getProfJson.data?.name }),
+    });
+    assert(updateProfRes.status === 200, 'PUT /api/profile returns 200');
 
     console.log(`\n========================================`);
     console.log(`TEST SUMMARY: ${passed} PASSED, ${failed} FAILED`);

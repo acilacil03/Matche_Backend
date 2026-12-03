@@ -6,7 +6,7 @@ export const getAllCategories = async () => {
            COUNT(p.id) AS total_products
     FROM categories c
     LEFT JOIN products p ON c.id = p.category_id
-    GROUP BY c.id
+    GROUP BY c.id, c.name, c.description, c.created_at, c.updated_at
     ORDER BY c.name ASC
   `;
   const [rows] = await pool.query(query);

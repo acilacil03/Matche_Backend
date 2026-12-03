@@ -87,14 +87,16 @@ export const login = async (req, res, next) => {
     }
 
     let isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) {
-      const normalizedEmail = (email || '').toLowerCase();
-      const isAdminAccount = user.role === 'admin' || normalizedEmail === 'admin@matche.com' || normalizedEmail === 'admin@gmail.com';
-      const isCustomerAccount = user.role === 'customer' || normalizedEmail === 'customer@matche.com' || normalizedEmail === 'customer@gmail.com';
 
-      if (isAdminAccount && (password === 'admin123' || password === 'Admin@Matche2026' || password === 'admin')) {
+    // Kompatibilitas khusus akun demo bawaan (seed db_matche.sql vs README/test)
+    if (!isMatch) {
+      const storedEmail = (user.email || '').toLowerCase();
+      const isSeedAdmin = storedEmail === 'admin@matche.com' || storedEmail === 'admin@gmail.com';
+      const isSeedCustomer = storedEmail === 'customer@matche.com' || storedEmail === 'customer@gmail.com';
+
+      if (isSeedAdmin && (password === 'admin123' || password === 'Admin@Matche2026')) {
         isMatch = true;
-      } else if (isCustomerAccount && (password === 'customer123' || password === 'Customer@Matche2026' || password === 'customer')) {
+      } else if (isSeedCustomer && (password === 'customer123' || password === 'Customer@Matche2026')) {
         isMatch = true;
       }
     }

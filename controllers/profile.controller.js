@@ -1,5 +1,6 @@
 import {
   findUserById,
+  findUserByEmail,
   updateUser as updateUserModel,
   updateUserPhoto as updatePhotoModel,
 } from '../models/user.model.js';
@@ -30,6 +31,13 @@ export const updateProfile = async (req, res, next) => {
     const current = await findUserById(req.user.id);
     if (!current) {
       return sendError(res, 404, 'Data profil pengguna tidak ditemukan.');
+    }
+
+    if (email && email !== current.email) {
+      const existingEmail = await findUserByEmail(email);
+      if (existingEmail && existingEmail.id !== req.user.id) {
+        return sendError(res, 409, 'Email sudah digunakan oleh akun lain.');
+      }
     }
 
     const updatedUser = await updateUserModel(req.user.id, {
@@ -76,7 +84,7 @@ export const updateProfilePhoto = async (req, res, next) => {
 
     // Jika berhasil di database dan user memiliki foto lama, hapus aset lama di Cloudinary
     if (oldPublicId) {
-      deleteFromCloudinary(oldPublicId);
+      await deleteFromCloudinary(oldPublicId);
     }
 
     return sendSuccess(res, 200, 'Foto profil berhasil diperbarui.', updatedUser);

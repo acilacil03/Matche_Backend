@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import pool from '../config/db.js';
 import {
   createOrder as createOrderModel,
@@ -14,23 +15,23 @@ import { getProductsByIds } from '../models/product.model.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 
 /**
- * Generate unique order number (e.g. MTC-20261111-9876)
+ * Generate unique order number (e.g. MTC-20261111-482910)
  */
 const generateOrderNumber = () => {
   const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-  const randomSuffix = Math.floor(1000 + Math.random() * 9000);
+  const randomSuffix = crypto.randomInt(100000, 999999);
   return `MTC-${dateStr}-${randomSuffix}`;
 };
 
 export const createOrder = async (req, res, next) => {
-  const connection = await pool.getConnection();
+  let connection;
+  let transactionStarted = false;
 
   try {
     let { items, payment_method, shipping_address, delivery_address } = req.body;
     const userId = req.user.id;
 
     if (!items || !Array.isArray(items) || items.length === 0) {
-      connection.release();
       return sendError(res, 400, 'Pesanan harus memiliki minimal satu item produk.');
     }
 
@@ -53,7 +54,7 @@ export const createOrder = async (req, res, next) => {
     }
 
     // Ambil semua ID produk yang dipesan
-    const productIds = items.map((i) => Number(i.product_id));
+    const productIds = [...new Set(items.map((i) => Number(i.product_id)))];
     const productsInDb = await getProductsByIds(productIds);
 
     const productMap = new Map();
@@ -62,7 +63,6 @@ export const createOrder = async (req, res, next) => {
     // Validasi bahwa semua produk ada di database
     for (const item of items) {
       if (!productMap.has(Number(item.product_id))) {
-        connection.release();
         return sendError(res, 404, `Produk dengan ID ${item.product_id} tidak ditemukan di katalog.`);
       }
     }
@@ -76,7 +76,6 @@ export const createOrder = async (req, res, next) => {
       const quantity = parseInt(item.quantity, 10);
 
       if (isNaN(quantity) || quantity <= 0) {
-        connection.release();
         return sendError(res, 400, `Jumlah pesanan untuk produk ${product.name} harus bilangan bulat positif.`);
       }
 
@@ -96,7 +95,9 @@ export const createOrder = async (req, res, next) => {
     const orderNumber = generateOrderNumber();
 
     // Jalankan Database Transaction
+    connection = await pool.getConnection();
     await connection.beginTransaction();
+    transactionStarted = true;
 
     const orderId = await createOrderModel(
       {
@@ -119,10 +120,10 @@ export const createOrder = async (req, res, next) => {
     await createOrderDetails(itemsToInsert, connection);
 
     await connection.commit();
-    connection.release();
+    transactionStarted = false;
 
-    const createdOrder = await getOrderByIdModel(orderId);
-    const details = await getOrderDetailsByOrderId(orderId);
+    const createdOrder = await getOrderByIdModel(orderId, connection);
+    const details = await getOrderDetailsByOrderId(orderId, connection);
 
     return sendSuccess(res, 201, 'Pesanan berhasil dibuat.', {
       ...createdOrder,
@@ -136,9 +137,18 @@ export const createOrder = async (req, res, next) => {
       })),
     });
   } catch (error) {
-    await connection.rollback();
-    connection.release();
+    if (connection && transactionStarted) {
+      try {
+        await connection.rollback();
+      } catch {
+        // Abaikan error rollback jika koneksi sudah terputus
+      }
+    }
     next(error);
+  } finally {
+    if (connection) {
+      connection.release();
+    }
   }
 };
 
@@ -214,6 +224,10 @@ export const updateOrderStatus = async (req, res, next) => {
     const existingOrder = await getOrderByIdModel(id);
     if (!existingOrder) {
       return sendError(res, 404, 'Pesanan tidak ditemukan.');
+    }
+
+    if (!order_status && !status && !payment_status) {
+      return sendError(res, 422, 'Minimal satu field status (order_status atau payment_status) harus dikirim.');
     }
 
     const newOrderStatus = order_status || status || existingOrder.order_status;
