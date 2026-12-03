@@ -85,13 +85,33 @@ const buildSslOptions = (urlSslOptions = {}) => {
   };
 };
 
+const firstNonEmptyEnv = (...keys) => {
+  for (const key of keys) {
+    const val = cleanEnv(process.env[key]);
+    if (val) return { key, value: val };
+  }
+  return { key: null, value: undefined };
+};
+
+const isRailwayInternalUrl = (rawUrl = '') => rawUrl.toLowerCase().includes('.railway.internal');
+
 export const buildDbConfig = () => {
-  const databaseUrl = cleanEnv(process.env.DATABASE_URL);
-  const mysqlUrl = cleanEnv(process.env.MYSQL_URL);
-  const mysqlPublicUrl = cleanEnv(process.env.MYSQL_PUBLIC_URL);
-  const connectionUrl = databaseUrl || mysqlUrl || mysqlPublicUrl;
-  const urlSource = databaseUrl ? 'DATABASE_URL' : mysqlUrl ? 'MYSQL_URL' : 'MYSQL_PUBLIC_URL';
   const isVercel = Boolean(process.env.VERCEL);
+
+  // Prioritaskan URL publik jika ada URL internal Railway (.railway.internal)
+  const urlCandidates = [
+    { key: 'MYSQL_PUBLIC_URL', value: cleanEnv(process.env.MYSQL_PUBLIC_URL) },
+    { key: 'DATABASE_URL', value: cleanEnv(process.env.DATABASE_URL) },
+    { key: 'DB_URL', value: cleanEnv(process.env.DB_URL) },
+    { key: 'MYSQL_URI', value: cleanEnv(process.env.MYSQL_URI) },
+    { key: 'MYSQL_ADDON_URI', value: cleanEnv(process.env.MYSQL_ADDON_URI) },
+    { key: 'MYSQL_URL', value: cleanEnv(process.env.MYSQL_URL) },
+  ].filter((c) => Boolean(c.value));
+
+  const pickedUrl =
+    urlCandidates.find((c) => !isVercel || !isRailwayInternalUrl(c.value)) || urlCandidates[0] || null;
+  const connectionUrl = pickedUrl?.value;
+  const urlSource = pickedUrl?.key || 'NONE';
 
   const baseOptions = {
     waitForConnections: true,
@@ -120,6 +140,7 @@ export const buildDbConfig = () => {
         },
         meta: {
           source: urlSource,
+          isUrl: true,
           host: 'invalid-url',
           port: 3306,
           database: '',
@@ -134,8 +155,7 @@ export const buildDbConfig = () => {
     const port = Number(parsed.port) || 3306;
     const database =
       parsed.pathname.replace(/^\//, '') ||
-      cleanEnv(process.env.DB_NAME) ||
-      cleanEnv(process.env.MYSQLDATABASE) ||
+      firstNonEmptyEnv('DB_NAME', 'MYSQLDATABASE', 'MYSQL_DATABASE', 'MYSQL_DB', 'MYSQL_ADDON_DB').value ||
       'db_matche';
 
     const rawSslParam =
@@ -158,6 +178,7 @@ export const buildDbConfig = () => {
       }
     }
 
+    const isInternalRailway = isVercel && host.toLowerCase().endsWith('.railway.internal');
     const missingVercelConfig = isVercel && (!host || host === 'localhost' || host === '127.0.0.1');
 
     return {
@@ -172,35 +193,40 @@ export const buildDbConfig = () => {
       },
       meta: {
         source: urlSource,
+        isUrl: true,
         host,
         port,
         database,
         sslEnabled,
         isVercel,
-        configErrorCode: missingVercelConfig ? 'MISSING_VERCEL_DB_ENV' : null,
+        configErrorCode: isInternalRailway
+          ? 'RAILWAY_INTERNAL_HOST'
+          : missingVercelConfig
+            ? 'MISSING_VERCEL_DB_ENV'
+            : null,
       },
     };
   }
 
-  const rawHost = cleanEnv(process.env.DB_HOST) || cleanEnv(process.env.MYSQLHOST);
-  const rawUser = cleanEnv(process.env.DB_USER) || cleanEnv(process.env.MYSQLUSER);
-  const rawPassword = process.env.DB_PASSWORD !== undefined
-    ? cleanEnv(process.env.DB_PASSWORD)
-    : cleanEnv(process.env.MYSQLPASSWORD);
-  const rawName = cleanEnv(process.env.DB_NAME) || cleanEnv(process.env.MYSQLDATABASE);
-  const rawPort = cleanEnv(process.env.DB_PORT) || cleanEnv(process.env.MYSQLPORT);
+  const hostEntry = firstNonEmptyEnv('DB_HOST', 'MYSQLHOST', 'MYSQL_HOST', 'MYSQL_ADDON_HOST');
+  const userEntry = firstNonEmptyEnv('DB_USER', 'MYSQLUSER', 'MYSQL_USER', 'MYSQL_USERNAME', 'MYSQL_ADDON_USER');
+  const passEntry = firstNonEmptyEnv('DB_PASSWORD', 'MYSQLPASSWORD', 'MYSQL_PASSWORD', 'MYSQL_PASS', 'MYSQL_ADDON_PASSWORD');
+  const nameEntry = firstNonEmptyEnv('DB_NAME', 'MYSQLDATABASE', 'MYSQL_DATABASE', 'MYSQL_DB', 'MYSQL_ADDON_DB');
+  const portEntry = firstNonEmptyEnv('DB_PORT', 'MYSQLPORT', 'MYSQL_PORT', 'MYSQL_ADDON_PORT');
 
+  const rawHost = hostEntry.value;
   const host = rawHost || 'localhost';
-  const port = Number(rawPort) || 3306;
-  const user = rawUser || 'root';
-  const password = rawPassword ?? '';
-  const database = rawName || 'db_matche';
+  const port = Number(portEntry.value) || 3306;
+  const user = userEntry.value || 'root';
+  const password = passEntry.value ?? '';
+  const database = nameEntry.value || 'db_matche';
 
   let sslEnabled = parseBooleanEnv(process.env.DB_SSL);
   if (!sslEnabled && !isExplicitFalseEnv(process.env.DB_SSL) && shouldAutoEnableSsl(host)) {
     sslEnabled = true;
   }
 
+  const isInternalRailway = isVercel && host.toLowerCase().endsWith('.railway.internal');
   const missingVercelConfig = isVercel && (!rawHost || host === 'localhost' || host === '127.0.0.1');
 
   return {
@@ -214,13 +240,18 @@ export const buildDbConfig = () => {
       ...(sslEnabled ? { ssl: buildSslOptions() } : {}),
     },
     meta: {
-      source: rawHost ? 'DB_ENV' : 'DEFAULT_LOCALHOST',
+      source: hostEntry.key || 'DEFAULT_LOCALHOST',
+      isUrl: false,
       host,
       port,
       database,
       sslEnabled,
       isVercel,
-      configErrorCode: missingVercelConfig ? 'MISSING_VERCEL_DB_ENV' : null,
+      configErrorCode: isInternalRailway
+        ? 'RAILWAY_INTERNAL_HOST'
+        : missingVercelConfig
+          ? 'MISSING_VERCEL_DB_ENV'
+          : null,
     },
   };
 };
@@ -242,12 +273,21 @@ export const classifyDbError = (error) => {
     };
   }
 
+  if (dbMeta.configErrorCode === 'RAILWAY_INTERNAL_HOST') {
+    return {
+      code: 'RAILWAY_INTERNAL_HOST',
+      status: 503,
+      message:
+        'Host internal Railway (mysql.railway.internal) tidak dapat diakses dari Vercel. Set DATABASE_URL dengan MYSQL_PUBLIC_URL (proxy.rlwy.net) di Vercel Environment Variables lalu Redeploy.',
+    };
+  }
+
   if (dbMeta.configErrorCode === 'MISSING_VERCEL_DB_ENV') {
     return {
       code: 'MISSING_VERCEL_DB_ENV',
       status: 503,
       message:
-        'Konfigurasi database Vercel belum diatur. Set DATABASE_URL (atau DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, DB_SSL) ke MySQL Cloud di Vercel Environment Variables lalu Redeploy.',
+        'Konfigurasi database Vercel belum diatur. Set DATABASE_URL (atau MYSQL_PUBLIC_URL / DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME) ke MySQL Cloud di Vercel Environment Variables lalu Redeploy.',
     };
   }
 
@@ -354,6 +394,15 @@ export const getDbHealthStatus = async () => {
     const connection = await pool.getConnection();
     try {
       await connection.query('SELECT 1');
+      const [tables] = await connection.query("SHOW TABLES LIKE 'products'");
+      if (!tables || tables.length === 0) {
+        return {
+          connected: false,
+          code: 'ER_NO_SUCH_TABLE',
+          status: 500,
+          message: 'MySQL terhubung, tetapi tabel database belum ada. Jalankan import database/db_matche.sql dan database/seed.sql (atau npm run seed).',
+        };
+      }
     } finally {
       connection.release();
     }

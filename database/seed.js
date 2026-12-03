@@ -13,7 +13,7 @@ const __dirname = path.dirname(__filename);
 async function runSeed() {
   const { config: poolConfig, meta } = buildDbConfig();
   const targetDatabase = poolConfig.database || 'db_matche';
-  const usesUrl = ['DATABASE_URL', 'MYSQL_URL', 'MYSQL_PUBLIC_URL'].includes(meta.source);
+  const usesUrl = Boolean(meta.isUrl);
   const stripDatabaseStatement = usesUrl || targetDatabase !== 'db_matche';
 
   const connectionConfig = {
